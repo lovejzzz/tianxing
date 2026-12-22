@@ -154,6 +154,7 @@ export function FluidHeartNote() {
 
       setFluidActive(true);
       const started = performance.now();
+      let previous = started;
       const total = detail.delay + detail.duration;
       const phoneStart = detail.phoneLeft;
       const phoneEnd = width / 2 - detail.phoneWidth / 2;
@@ -165,6 +166,12 @@ export function FluidHeartNote() {
       };
       const frame = (now: number) => {
         const elapsed = now - started;
+        // The droplets were tuned at 60 frames a second. Scale each step by the
+        // real frame time, or a 120 Hz display runs and fades them twice as fast.
+        const step = Math.min(3, Math.max(0, now - previous) / (1000 / 60));
+        previous = now;
+        const dragX = .974 ** step;
+        const dragY = .968 ** step;
         const progress = Math.min(1, Math.max(0, (elapsed - detail.delay) / detail.duration));
         const eased = ease(progress);
         const phoneEdge = phoneStart + (phoneEnd - phoneStart) * eased;
@@ -205,6 +212,7 @@ export function FluidHeartNote() {
         // Assigning a colour string makes the canvas parse it again, and nearly
         // every particle shares one of three colours, so set it only on change.
         let activeColor = "";
+        const fading = (progress > .79 ? .925 : .982) ** step;
         for (const particle of particles) {
           particle.px = particle.x;
           particle.py = particle.y;
@@ -216,11 +224,11 @@ export function FluidHeartNote() {
             particle.vy = vertical * (1.6 + Math.random() * 2.1) + (Math.random() - .5) * 1.25;
           }
           const turbulence = Math.sin(elapsed * .018 + particle.phase) * .055;
-          particle.vx = particle.vx * .974 - .012;
-          particle.vy = particle.vy * .968 + turbulence + .014;
-          particle.x += particle.vx;
-          particle.y += particle.vy;
-          particle.alpha *= progress > .79 ? .925 : .982;
+          particle.vx = particle.vx * dragX - .012 * step;
+          particle.vy = particle.vy * dragY + (turbulence + .014) * step;
+          particle.x += particle.vx * step;
+          particle.y += particle.vy * step;
+          particle.alpha *= fading;
 
           if (particle.alpha < .018) continue;
           target.globalAlpha = particle.alpha * Math.max(0, 1 - Math.max(0, progress - .86) / .14);

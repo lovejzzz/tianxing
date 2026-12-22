@@ -480,11 +480,15 @@ test("keeps the iPhone interactive and time-aware", async () => {
   assert.match(styles, /\.phone-3d-ready \.phone-product \{ filter:none; \}/);
   assert.match(styles, /\.phone-3d-complete \.phone-product::before \{ opacity:1;/);
   // Opening and closing stay on the compositor: only transform and opacity.
-  for (const name of ["ios-app-open", "ios-app-close", "fun-body-shared-open", "fun-body-shared-close"]) {
+  for (const name of ["ios-app-open", "ios-app-close", "fun-body-shared-open", "fun-body-shared-close", "mobile-phone-arrival"]) {
     const block = styles.match(new RegExp(`@keyframes ${name} ?\\{[\\s\\S]*?\\}\\s*\\}`))?.[0] ?? "";
     assert.match(block, /transform/, name);
-    assert.doesNotMatch(block, /border-radius|filter/, name);
+    assert.doesNotMatch(block, /border-radius|filter|width|height|padding/, name);
   }
+  // Smooth scrolling is for links within a page; between pages it made the
+  // next project rush up from its foot.
+  assert.doesNotMatch(styles, /html ?\{ ?scroll-behavior: ?smooth/);
+  assert.match(styles, /html:has\(:target\) \{ scroll-behavior: smooth; \}/);
   assert.match(phone3dSource, /new THREE\.ShapeGeometry\(faceShape/);
   assert.match(phone3dSource, /faceShape\.holes/);
   assert.match(phone3dSource, /SCREEN_COMPOSITE_Z = GLASS_Z \+ 0\.004/);

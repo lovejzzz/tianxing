@@ -145,7 +145,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ slug: 
   );
 
   return (
-    <main className={`detail-page accent-${project.accent}`}>
+    <main key={project.slug} className={`detail-page accent-${project.accent}`}>
       <a className="skip-link" href="#project-content">Skip to project content</a>
       <header className="detail-nav">
         <Link className="back-button" href="/" aria-label="Back to all projects"><span aria-hidden="true">‹</span> Projects</Link>
