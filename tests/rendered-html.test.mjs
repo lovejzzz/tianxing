@@ -441,9 +441,13 @@ test("keeps the iPhone interactive and time-aware", async () => {
   assert.match(source, /<Phone3DIntro productRef=\{phoneProductRef\} \/>/);
   assert.match(source, /ref=\{phoneProductRef\}/);
   assert.match(phone3dSource, /zero-depth rounded glass face/i);
-  assert.match(phone3dSource, /function withoutInwardFaces/);
-  assert.match(phone3dSource, /const bandGeometry = withoutInwardFaces\(rawBandGeometry\)/);
-  assert.match(phone3dSource, /pointsInward/);
+  // The band is swept with its own normals and tangents: a brushed wall with a
+  // polished cut edge on both sides, and no faces toward the display aperture.
+  assert.match(phone3dSource, /function bandGeometry\(profile: ProfilePoint\[\]\)/);
+  assert.match(phone3dSource, /bandGeometry\(BAND_WALL\), steel\)/);
+  assert.match(phone3dSource, /bandGeometry\(BAND_EDGE\), cutSteel\)/);
+  assert.match(phone3dSource, /setAttribute\("tangent"/);
+  assert.match(phone3dSource, /function createWornSteelTextures/);
   assert.match(phone3dSource, /function machinedButtonGeometry/);
   assert.match(phone3dSource, /new THREE\.LatheGeometry/);
   assert.match(phone3dSource, /homeButtonGroup\.position\.z = -0\.0065 \* homeButtonDepth/);
@@ -456,8 +460,6 @@ test("keeps the iPhone interactive and time-aware", async () => {
   assert.doesNotMatch(phone3dSource, /const glyphMetal/);
   assert.match(styles, /translateY\(\.45px\) scale\(\.996\)/);
   assert.match(soundSource, /hiss\(\{ from: 1350, to: 620/);
-  assert.match(phone3dSource, /bevelSegments: 10/);
-  assert.match(phone3dSource, /anisotropy: 0\.58/);
   assert.match(phone3dSource, /toneMappingExposure = 0\.86/);
   assert.doesNotMatch(phone3dSource, /const polishedSteel/);
   assert.doesNotMatch(phone3dSource, /frontChamfer|rearChamfer/);
@@ -473,9 +475,16 @@ test("keeps the iPhone interactive and time-aware", async () => {
   // frame the WebGL rear glass is culled, so nothing new paints mid-turn.
   assert.match(phone3dSource, /rearGroup\.visible = !facingFront/);
   assert.match(phone3dSource, /domScreen\.style\.opacity = facingFront \? "" : "0\.001"/);
-  // The drop shadow switches off instantly for the turn and only fades back in.
-  assert.match(styles, /\.phone-3d-ready:not\(\.phone-3d-complete\) \.phone-product \{ filter:none; transition:none; \}/);
-  assert.match(styles, /\.phone-3d-complete \.phone-product \{ transition:filter 700ms ease; \}/);
+  // The shadow is a still layer behind the phone, not a filter that is blurred
+  // again on every frame of an animation on the display.
+  assert.match(styles, /\.phone-3d-ready \.phone-product \{ filter:none; \}/);
+  assert.match(styles, /\.phone-3d-complete \.phone-product::before \{ opacity:1;/);
+  // Opening and closing stay on the compositor: only transform and opacity.
+  for (const name of ["ios-app-open", "ios-app-close", "fun-body-shared-open", "fun-body-shared-close"]) {
+    const block = styles.match(new RegExp(`@keyframes ${name} ?\\{[\\s\\S]*?\\}\\s*\\}`))?.[0] ?? "";
+    assert.match(block, /transform/, name);
+    assert.doesNotMatch(block, /border-radius|filter/, name);
+  }
   assert.match(phone3dSource, /new THREE\.ShapeGeometry\(faceShape/);
   assert.match(phone3dSource, /faceShape\.holes/);
   assert.match(phone3dSource, /SCREEN_COMPOSITE_Z = GLASS_Z \+ 0\.004/);

@@ -427,7 +427,7 @@ export function PhoneExperience() {
       setActiveApp(null);
       setClosing(false);
       setLaunchFromIcon(false);
-    }, mode === "folder" && (launchFromIcon || shouldReturnToFunIcon) ? 760 : 390);
+    }, mode === "folder" && (launchFromIcon || shouldReturnToFunIcon) ? 620 : 420);
   };
 
   const setPhysicalHomePressed = (pressed: boolean) => {

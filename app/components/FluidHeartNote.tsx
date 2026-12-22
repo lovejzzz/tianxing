@@ -50,7 +50,8 @@ export function FluidHeartNote() {
       const canvas = canvasRef.current;
       if (!root || !canvas || window.innerWidth <= 960) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Droplets are soft and moving; full Retina here only cost the phone frames.
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const width = window.innerWidth;
       const height = window.innerHeight;
       canvas.width = Math.round(width * dpr);

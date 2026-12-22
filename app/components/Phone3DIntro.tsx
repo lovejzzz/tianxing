@@ -90,65 +90,278 @@ function roundedFrameGeometry(outerWidth: number, outerHeight: number, outerRadi
   return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 28 });
 }
 
-// A machined button is not a flat cylinder: its rim rolls into the side wall
-// and the exposed face has a barely crowned profile. A lathed cross-section
-// gives that small piece the same soft, finger-safe finish as the steel band.
-function machinedButtonGeometry(radius: number, depth: number) {
-  const halfDepth = depth / 2;
-  return new THREE.LatheGeometry([
-    new THREE.Vector2(0, -halfDepth),
-    new THREE.Vector2(radius * 0.76, -halfDepth),
-    new THREE.Vector2(radius * 0.91, -halfDepth * 0.84),
-    new THREE.Vector2(radius * 0.985, -halfDepth * 0.48),
-    new THREE.Vector2(radius, 0),
-    new THREE.Vector2(radius * 0.975, halfDepth * 0.46),
-    new THREE.Vector2(radius * 0.9, halfDepth * 0.78),
-    new THREE.Vector2(radius * 0.72, halfDepth),
-    new THREE.Vector2(0, halfDepth),
-  ], 72);
+type ProfilePoint = {
+  /** Distance inward from the outermost face of the band. */
+  inset: number;
+  z: number;
+  /** Direction the surface faces: 0 is straight out, 90 is toward the front glass. */
+  tilt: number;
+};
+
+const BAND_HALF_WIDTH = PHONE_WIDTH / 2 + 0.018;
+const BAND_HALF_HEIGHT = PHONE_HEIGHT / 2 + 0.018;
+const BAND_CORNER = 0.543;
+const BAND_HALF_DEPTH = 0.332;
+
+// The wall is brushed. It is flat to the eye, but its normals carry a few
+// degrees of crown so a reflection rolls across it instead of filling it with
+// one even grey, which is what made the band read as painted plastic.
+const BAND_WALL: ProfilePoint[] = [-1, -0.6, 0, 0.6, 1].map((t) => ({ inset: 0, z: t * 0.272, tilt: t * 5 }));
+
+// The edge is polished: a crisp diamond-cut chamfer with a hairline radius on
+// each side, then the narrow lip that meets the glass. The radii are what
+// catch the bright pinstripes along a real cut edge.
+const BAND_EDGE: ProfilePoint[] = [
+  { inset: 0, z: 0.272, tilt: 5 },
+  { inset: 0.0015, z: 0.2765, tilt: 24 },
+  { inset: 0.005, z: 0.281, tilt: 45 },
+  { inset: 0.045, z: 0.321, tilt: 45 },
+  { inset: 0.0505, z: 0.3275, tilt: 66 },
+  { inset: 0.057, z: BAND_HALF_DEPTH, tilt: 88 },
+  { inset: 0.096, z: BAND_HALF_DEPTH, tilt: 92 },
+];
+
+// Sweeps a cross-section around the phone's rounded rectangle with exact
+// normals, tangents that follow the brushing, and UVs measured along the band.
+// ExtrudeGeometry gave none of these: its facets were flat-shaded and its
+// "brushing" pointed a different way on every face. The surface stops at the
+// lip, so nothing faces the transparent display aperture.
+function bandGeometry(profile: ProfilePoint[]) {
+  const outline: Array<{ x: number; y: number; nx: number; ny: number; along: number }> = [];
+  const cornerX = BAND_HALF_WIDTH - BAND_CORNER;
+  const cornerY = BAND_HALF_HEIGHT - BAND_CORNER;
+  const steps = 48;
+  let along = 0;
+  ([[1, -1, -90], [1, 1, 0], [-1, 1, 90], [-1, -1, 180]] as const).forEach(([sideX, sideY, from]) => {
+    for (let step = 0; step <= steps; step += 1) {
+      const angle = THREE.MathUtils.degToRad(from + (step / steps) * 90);
+      const nx = Math.cos(angle);
+      const ny = Math.sin(angle);
+      const x = sideX * cornerX + nx * BAND_CORNER;
+      const y = sideY * cornerY + ny * BAND_CORNER;
+      const previous = outline.at(-1);
+      if (previous) along += Math.hypot(x - previous.x, y - previous.y);
+      outline.push({ x, y, nx, ny, along });
+    }
+  });
+  const first = outline[0];
+  const last = outline[outline.length - 1];
+  outline.push({ ...first, along: along + Math.hypot(first.x - last.x, first.y - last.y) });
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const tangents: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  outline.forEach((point) => {
+    profile.forEach(({ inset, z, tilt }) => {
+      const angle = THREE.MathUtils.degToRad(tilt);
+      positions.push(point.x - point.nx * inset, point.y - point.ny * inset, z);
+      normals.push(point.nx * Math.cos(angle), point.ny * Math.cos(angle), Math.sin(angle));
+      tangents.push(-point.ny, point.nx, 0, 1);
+      uvs.push(point.along, z / (BAND_HALF_DEPTH * 2) + 0.5);
+    });
+  });
+  const row = profile.length;
+  for (let column = 0; column < outline.length - 1; column += 1) {
+    for (let index = 0; index < row - 1; index += 1) {
+      const a = column * row + index;
+      indices.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute("tangent", new THREE.Float32BufferAttribute(tangents, 4));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  return geometry;
 }
 
-// ExtrudeGeometry builds a wall around both the outside of a ring and the
-// inside of its hole. The latter cannot exist in this composite: the live DOM
-// display sits behind a transparent WebGL aperture, so the camera would see
-// that inner steel wall as a wide vertical bar near profile. Strip only faces
-// whose normals point back toward the ring centre; caps, chamfers and every
-// outward-facing part of the stainless band remain untouched.
-function withoutInwardFaces(source: THREE.BufferGeometry) {
-  const positions = source.getAttribute("position");
-  const normals = source.getAttribute("normal");
-  const keptVertices: number[] = [];
+// The turned body of a volume key: a straight side wall and a small, softened
+// shoulder. Its flat face is a separate disc, which carries the engraving.
+function machinedButtonGeometry(radius: number, depth: number) {
+  const top = depth / 2;
+  const profile = [
+    [radius, -top], [radius, top - 0.022], [radius - 0.002, top - 0.014], [radius - 0.007, top - 0.006], [radius - 0.014, top - 0.0015], [radius - 0.022, top],
+  ];
+  return new THREE.LatheGeometry(profile.map(([x, y]) => new THREE.Vector2(x, y)), 96);
+}
 
-  for (let vertex = 0; vertex < positions.count; vertex += 3) {
-    let centreX = 0;
-    let centreY = 0;
-    let normalX = 0;
-    let normalY = 0;
-    for (let corner = 0; corner < 3; corner += 1) {
-      const index = vertex + corner;
-      centreX += positions.getX(index);
-      centreY += positions.getY(index);
-      normalX += normals.getX(index);
-      normalY += normals.getY(index);
+// Seeded, so every visit sees the same phone with the same wear.
+function seededRandom(seed: number) {
+  let state = seed;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+type SteelTextures = { tint: THREE.CanvasTexture; roughness: THREE.CanvasTexture };
+
+// This phone has been carried for years. The brushing is still there, but it is
+// faint; over it lie dull patches where a hand rests, and a few hairline
+// scratches that ignore the grain. Colour barely changes. Most of the wear is
+// in the roughness, which is where real wear shows.
+function createWornSteelTextures(): SteelTextures | null {
+  const width = 1024;
+  const height = 256;
+  const make = (base: string) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (context) {
+      context.fillStyle = base;
+      context.fillRect(0, 0, width, height);
     }
-    const pointsInward = normalX * centreX + normalY * centreY < -0.0001;
-    if (!pointsInward) keptVertices.push(vertex, vertex + 1, vertex + 2);
-  }
+    return context;
+  };
+  const tint = make("#dadada");
+  const rough = make("#d2d2d2");
+  if (!tint || !rough) return null;
+  const random = seededRandom(0x4a11);
+  // Everything is drawn at both ends of the strip, so it tiles without a seam.
+  const tiled = (draw: (offset: number) => void) => [-width, 0, width].forEach(draw);
 
-  const geometry = new THREE.BufferGeometry();
-  Object.entries(source.attributes).forEach(([name, attribute]) => {
-    const values = new Float32Array(keptVertices.length * attribute.itemSize);
-    const sourceValues = attribute.array as ArrayLike<number>;
-    keptVertices.forEach((vertex, outputVertex) => {
-      for (let component = 0; component < attribute.itemSize; component += 1) {
-        values[outputVertex * attribute.itemSize + component] = sourceValues[vertex * attribute.itemSize + component];
-      }
+  for (let streak = 0; streak < 5200; streak += 1) {
+    const length = 60 + random() * 420;
+    const x = random() * width;
+    const y = random() * height;
+    const alpha = 0.012 + random() * 0.034;
+    const thickness = 0.4 + random() * 0.7;
+    const light = random() > 0.5;
+    tiled((offset) => {
+      tint.fillStyle = light ? `rgba(255,255,255,${alpha})` : `rgba(96,98,102,${alpha})`;
+      tint.fillRect(x + offset, y, length, thickness);
+      rough.fillStyle = light ? `rgba(255,255,255,${alpha * 1.6})` : `rgba(90,90,90,${alpha * 1.6})`;
+      rough.fillRect(x + offset, y, length, thickness);
     });
-    geometry.setAttribute(name, new THREE.BufferAttribute(values, attribute.itemSize, attribute.normalized));
-  });
-  geometry.computeBoundingBox();
-  geometry.computeBoundingSphere();
-  return geometry;
+  }
+  for (let patch = 0; patch < 46; patch += 1) {
+    const x = random() * width;
+    const y = random() * height;
+    const radius = 40 + random() * 130;
+    const dull = random() > 0.4;
+    const alpha = 0.06 + random() * 0.12;
+    tiled((offset) => {
+      const fade = rough.createRadialGradient(x + offset, y, 0, x + offset, y, radius);
+      fade.addColorStop(0, dull ? `rgba(255,255,255,${alpha})` : `rgba(120,120,120,${alpha})`);
+      fade.addColorStop(1, dull ? "rgba(255,255,255,0)" : "rgba(120,120,120,0)");
+      rough.fillStyle = fade;
+      rough.fillRect(x + offset - radius, y - radius, radius * 2, radius * 2);
+    });
+  }
+  for (let scratch = 0; scratch < 64; scratch += 1) {
+    const x = random() * width;
+    const y = random() * height;
+    const angle = (random() - 0.5) * 1.5;
+    const length = 8 + random() * random() * 90;
+    const alpha = 0.06 + random() * 0.16;
+    tiled((offset) => {
+      [tint, rough].forEach((context, layer) => {
+        context.strokeStyle = layer === 0 ? `rgba(255,255,255,${alpha})` : `rgba(60,60,60,${alpha})`;
+        context.lineWidth = 0.5 + (scratch % 3) * 0.2;
+        context.beginPath();
+        context.moveTo(x + offset, y);
+        context.lineTo(x + offset + Math.cos(angle) * length, y + Math.sin(angle) * length);
+        context.stroke();
+      });
+    });
+  }
+  const finish = (context: CanvasRenderingContext2D) => {
+    const texture = new THREE.CanvasTexture(context.canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(0.34, 1);
+    texture.anisotropy = 8;
+    return texture;
+  };
+  return { tint: finish(tint), roughness: finish(rough) };
+}
+
+type KeyTextures = { tint: THREE.CanvasTexture; relief: THREE.CanvasTexture };
+
+// The face of a volume key. The plus or minus is a shallow groove in the same
+// steel, so it is only a little darker than the face, with a lit lower lip.
+// Painting it black made it look like a printed icon.
+function createKeyFaceTextures(isUp: boolean): KeyTextures | null {
+  const size = 384;
+  const middle = size / 2;
+  const make = (base: string) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const context = canvas.getContext("2d");
+    if (context) {
+      context.fillStyle = base;
+      context.fillRect(0, 0, size, size);
+    }
+    return context;
+  };
+  const tint = make("#d6d6d6");
+  const relief = make("#ffffff");
+  if (!tint || !relief) return null;
+  const random = seededRandom(isUp ? 0x71c3 : 0x2b9d);
+  // Bead-blasted grain, then the darker rim where grime collects.
+  for (let grain = 0; grain < 9000; grain += 1) {
+    tint.fillStyle = random() > 0.5 ? `rgba(255,255,255,${random() * 0.07})` : `rgba(80,82,86,${random() * 0.07})`;
+    tint.fillRect(random() * size, random() * size, 1 + random(), 1 + random());
+  }
+  const rim = tint.createRadialGradient(middle, middle, middle * 0.62, middle, middle, middle);
+  rim.addColorStop(0, "rgba(70,72,76,0)");
+  rim.addColorStop(1, "rgba(70,72,76,0.24)");
+  tint.fillStyle = rim;
+  tint.fillRect(0, 0, size, size);
+  for (let scratch = 0; scratch < 16; scratch += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const angle = random() * Math.PI;
+    const length = 14 + random() * 60;
+    tint.strokeStyle = `rgba(255,255,255,${0.06 + random() * 0.14})`;
+    tint.lineWidth = 0.7;
+    tint.beginPath();
+    tint.moveTo(x, y);
+    tint.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+    tint.stroke();
+  }
+  const groove = (context: CanvasRenderingContext2D, color: string, thickness: number, shift = 0) => {
+    const reach = size * 0.17;
+    context.strokeStyle = color;
+    context.lineWidth = thickness;
+    context.lineCap = "round";
+    context.beginPath();
+    context.moveTo(middle - reach, middle + shift);
+    context.lineTo(middle + reach, middle + shift);
+    if (isUp) {
+      context.moveTo(middle, middle - reach + shift);
+      context.lineTo(middle, middle + reach + shift);
+    }
+    context.stroke();
+  };
+  groove(tint, "rgba(255,255,255,0.5)", 17, 2.5);
+  groove(tint, "#7b7e82", 16);
+  groove(tint, "#8d9094", 9, 2);
+  relief.filter = "blur(2px)";
+  groove(relief, "#555", 16);
+  return { tint: new THREE.CanvasTexture(tint.canvas), relief: new THREE.CanvasTexture(relief.canvas) };
+}
+
+// A soft contact shadow for parts that stand on the band.
+function createContactTexture(): THREE.CanvasTexture | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const fade = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+  fade.addColorStop(0, "rgba(0,0,0,0.75)");
+  fade.addColorStop(0.74, "rgba(0,0,0,0.6)");
+  fade.addColorStop(0.86, "rgba(0,0,0,0.2)");
+  fade.addColorStop(1, "rgba(0,0,0,0)");
+  context.fillStyle = fade;
+  context.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(canvas);
 }
 
 // A minimal virtual studio: long gradient softboxes on a near-black dome.
@@ -158,43 +371,54 @@ function createStudioEnvironment(): { studio: THREE.Scene; dispose: () => void }
   const studio = new THREE.Scene();
   const owned: Array<{ dispose: () => void }> = [];
 
+  // Softboxes have straight edges with a short falloff. The old round glows
+  // turned every reflection into the same vague blur.
   let glow: THREE.Texture | null = null;
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
   const context = canvas.getContext("2d");
   if (context) {
-    const gradient = context.createRadialGradient(64, 64, 6, 64, 64, 64);
-    gradient.addColorStop(0, "#ffffff");
-    gradient.addColorStop(0.4, "#cdd1d5");
-    gradient.addColorStop(0.75, "#43464a");
-    gradient.addColorStop(1, "#000000");
-    context.fillStyle = gradient;
+    context.fillStyle = "#000";
     context.fillRect(0, 0, 128, 128);
+    context.filter = "blur(7px)";
+    context.fillStyle = "#fff";
+    context.fillRect(15, 15, 98, 98);
     glow = new THREE.CanvasTexture(canvas);
     owned.push(glow);
   }
 
-  // A dark neutral studio gives the stainless wall room for midtones. Bright
-  // panels still describe its curvature without washing the entire band gray.
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(30, 24, 16), new THREE.MeshBasicMaterial({ color: 0x252a30, side: THREE.BackSide }));
+  // Metal is only as good as what it reflects: a nearly black room, so that
+  // the lamps have something to stand out against.
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(30, 24, 16), new THREE.MeshBasicMaterial({ color: 0x14171b, side: THREE.BackSide }));
   studio.add(dome);
   owned.push(dome.geometry, dome.material);
 
-  const softbox = (width: number, height: number, color: number, intensity: number, position: [number, number, number]) => {
-    const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, map: glow ?? undefined });
+  // Lamps are placed by where they appear from the phone: degrees around it
+  // (0 is behind the camera, negative is the viewer's left), degrees up, and
+  // the width and height they cover. `roll` leans them, so reflections cross
+  // the band at a slant rather than as level stripes.
+  const softbox = (azimuth: number, elevation: number, wide: number, tall: number, color: number, intensity: number, roll = 0) => {
+    const distance = 12;
+    const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, map: glow ?? undefined, blending: THREE.AdditiveBlending, depthWrite: false });
     material.color.multiplyScalar(intensity);
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
-    panel.position.set(...position);
+    const size = (degrees: number) => 2 * distance * Math.tan(THREE.MathUtils.degToRad(Math.min(150, degrees)) / 2);
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(size(wide), size(tall)), material);
+    const around = THREE.MathUtils.degToRad(azimuth);
+    const up = THREE.MathUtils.degToRad(elevation);
+    panel.position.set(Math.sin(around) * Math.cos(up) * distance, Math.sin(up) * distance, Math.cos(around) * Math.cos(up) * distance);
     panel.lookAt(0, 0, 0);
+    panel.rotateZ(THREE.MathUtils.degToRad(roll));
     studio.add(panel);
     owned.push(panel.geometry, material);
   };
-  softbox(16, 20, 0xffffff, 1, [-8, 4, 7]);        // broad key, bright enough to shape but not flatten
-  softbox(10, 14, 0xf4f7fa, 0.25, [3, 0.5, 10]);  // restrained frontal fill
-  softbox(2.5, 16, 0xcfe4ff, 2, [7, 1, -5.5]);     // cool rim with retained highlight detail
-  softbox(18, 3, 0xffffff, 1.15, [0, 9, 2]);       // soft top chamfer streak
-  softbox(12, 3, 0xffe9da, 0.5, [0, -9, 3]);       // low warm bounce
+  softbox(-80, 26, 40, 66, 0xffffff, 1.65, 8);    // tall key on the left: the long bright side of the band
+  softbox(-28, 30, 58, 26, 0xf6f9ff, 1.7, -14);   // overhead bank behind the camera: upper half of the wall
+  softbox(24, -34, 70, 22, 0xffe6d2, 0.75, 10);   // warm floor bounce
+  softbox(76, 18, 20, 74, 0xdcebff, 1.25, -6);    // narrower strip on the right: the pinstripe on the far edge
+  softbox(150, 12, 44, 80, 0xbcd6ff, 1.5);        // cool wash from behind
+  softbox(-20, 80, 80, 44, 0xffffff, 1.3);        // top light for the upper chamfer
+  softbox(10, -80, 70, 40, 0xe9eef5, 0.55);       // and a trace of the table on the lower one
 
   return {
     studio,
@@ -287,7 +511,7 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     // A neutral studio environment gives the steel and glass their Apple-spot reflections.
     const pmrem = new THREE.PMREMGenerator(renderer);
     const { studio, dispose: disposeStudio } = createStudioEnvironment();
-    const environment = pmrem.fromScene(studio, 0.035);
+    const environment = pmrem.fromScene(studio, 0.008, 0.1, 100, { size: 512 });
     disposeStudio();
     scene.environment = environment.texture;
 
@@ -302,25 +526,24 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     let caseTextureReady = !showFujiCase;
     let startIntro: (() => void) | null = null;
 
-    // Apple described the iPhone 4 band as a highly finished custom stainless
-    // alloy. Bare steel has no clear lacquer layer: the broad wall is a satin,
-    // anisotropic finish while the hairline bevels carry the sharper glints.
+    // One worn alloy, three finishes. The wall is a dull satin with a trace of
+    // its brushing left. The cut edges have lost their mirror polish and now
+    // only glint. The keys are the most matte part, rubbed by years of thumbs.
+    const worn = createWornSteelTextures();
+    if (worn) ownedTextures.push(worn.tint, worn.roughness);
     const steel = new THREE.MeshPhysicalMaterial({
-      color: 0xa5aaae,
+      color: 0xb9bcc0,
+      map: worn?.tint,
       metalness: 1,
-      roughness: 0.31,
-      anisotropy: 0.58,
-      anisotropyRotation: Math.PI / 2,
-      envMapIntensity: 0.76,
-    });
-    const steelButton = new THREE.MeshPhysicalMaterial({
-      color: 0xa9adb0,
-      metalness: 1,
-      roughness: 0.32,
+      roughness: 0.66,
+      roughnessMap: worn?.roughness,
       anisotropy: 0.38,
       anisotropyRotation: Math.PI / 2,
-      envMapIntensity: 0.74,
+      dithering: true,
     });
+    const cutSteel = new THREE.MeshStandardMaterial({ color: 0xbcbfc3, map: worn?.tint, metalness: 1, roughness: 0.42, roughnessMap: worn?.roughness, dithering: true });
+    const keySteel = new THREE.MeshStandardMaterial({ color: 0xb9bcc0, metalness: 1, roughness: 0.52, dithering: true });
+
     // The iPhone 4 rear is not a luminous black panel. It is a chemically
     // strengthened cover glass over an opaque black print/substrate. Keep the
     // body colour in an unlit backing layer, then let this very thin dielectric
@@ -384,22 +607,11 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     });
 
     // --- Stainless band -----------------------------------------------------
-    // A single extruded rounded-rect ring with chamfered edges: flat side wall,
-    // two polished bevels — the iPhone 4's signature silhouette.
-    const bandShape = traceRoundedRect(new THREE.Shape(), PHONE_WIDTH - 0.04, PHONE_HEIGHT - 0.04, 0.505);
-    bandShape.holes.push(traceRoundedRect(new THREE.Path(), PHONE_WIDTH - 0.18, PHONE_HEIGHT - 0.18, 0.44));
-    const rawBandGeometry = new THREE.ExtrudeGeometry(bandShape, {
-      depth: BAND_DEPTH - 0.084,
-      bevelEnabled: true,
-      bevelThickness: 0.064,
-      bevelSize: 0.038,
-      bevelSegments: 10,
-      curveSegments: 72,
-    });
-    const bandGeometry = withoutInwardFaces(rawBandGeometry);
-    rawBandGeometry.dispose();
-    bandGeometry.translate(0, 0, -(BAND_DEPTH - 0.084) / 2);
-    phone.add(new THREE.Mesh(bandGeometry, steel));
+    // Brushed wall, with a polished chamfer and lip on either side of it. The
+    // rear edge is the front one mirrored through the middle of the band.
+    phone.add(new THREE.Mesh(bandGeometry(BAND_WALL), steel));
+    phone.add(new THREE.Mesh(bandGeometry(BAND_EDGE), cutSteel));
+    phone.add(new THREE.Mesh(bandGeometry(BAND_EDGE.map(({ inset, z, tilt }) => ({ inset, z: -z, tilt: -tilt })).reverse()), cutSteel));
 
     // Antenna break lines, GSM layout: one up top, two low on the sides.
     const breakTop = new THREE.Mesh(new RoundedBoxGeometry(0.04, 0.13, 0.55, 2, 0.012), breakPlastic);
@@ -642,21 +854,37 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     }
 
     // --- Band furniture -----------------------------------------------------
-    // Left edge: mute switch above two round volume buttons.
-    const mute = new THREE.Mesh(new RoundedBoxGeometry(0.11, 0.25, 0.15, 6, 0.045), steelButton);
-    mute.position.set(-(PHONE_WIDTH / 2 + 0.032), 2.39, 0.01);
+    // Left edge: mute switch above two round volume keys. Each stands in a
+    // hairline gap with a soft contact shadow around it, so it sits in the wall.
+    const recessMaterial = new THREE.MeshBasicMaterial({ color: 0x141618 });
+    const contactTexture = createContactTexture();
+    if (contactTexture) ownedTextures.push(contactTexture);
+    const contactMaterial = new THREE.MeshBasicMaterial({ map: contactTexture, transparent: true, depthWrite: false, opacity: contactTexture ? 0.8 : 0 });
+    const wallX = -BAND_HALF_WIDTH;
+    const onWall = (geometry: THREE.BufferGeometry, material: THREE.Material, y: number, lift: number) => {
+      const part = new THREE.Mesh(geometry, material);
+      part.rotation.y = -Math.PI / 2;
+      part.position.set(wallX - lift, y, 0.01);
+      phone.add(part);
+    };
+    onWall(new THREE.PlaneGeometry(0.22, 0.4), contactMaterial, 2.38, 0.001);
+    onWall(new THREE.ShapeGeometry(traceRoundedRect(new THREE.Shape(), 0.138, 0.28, 0.044), 12), recessMaterial, 2.39, 0.002);
+    const mute = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.264, 0.122, 6, 0.036), keySteel);
+    mute.position.set(wallX + 0.006, 2.39, 0.01);
     phone.add(mute);
-    const buttonWellMaterial = new THREE.MeshStandardMaterial({ color: 0x171a1d, metalness: 0.35, roughness: 0.56 });
-    [1.64, 1.09].forEach((y) => {
-      const well = new THREE.Mesh(new THREE.TorusGeometry(0.184, 0.011, 12, 64), buttonWellMaterial);
-      well.rotation.y = Math.PI / 2;
-      well.position.set(-(PHONE_WIDTH / 2 + 0.008), y, 0.02);
-      phone.add(well);
-
-      const volume = new THREE.Mesh(machinedButtonGeometry(0.19, 0.105), steelButton);
-      volume.rotation.z = Math.PI / 2;
-      volume.position.set(-(PHONE_WIDTH / 2 + 0.05), y, 0.02);
-      phone.add(volume);
+    const keyDepth = 0.1;
+    const keyLift = keyDepth / 2 - 0.002;
+    ([[1.64, true], [1.09, false]] as const).forEach(([y, isUp]) => {
+      onWall(new THREE.PlaneGeometry(0.5, 0.5), contactMaterial, y - 0.008, 0.001);
+      onWall(new THREE.CircleGeometry(0.1965, 72), recessMaterial, y, 0.002);
+      const body = new THREE.Mesh(machinedButtonGeometry(0.19, keyDepth), keySteel);
+      body.rotation.z = Math.PI / 2;
+      body.position.set(wallX + 0.002, y, 0.01);
+      phone.add(body);
+      const face = createKeyFaceTextures(isUp);
+      if (face) ownedTextures.push(face.tint, face.relief);
+      const faceSteel = new THREE.MeshStandardMaterial({ color: 0xd0d3d7, map: face?.tint, bumpMap: face?.relief, bumpScale: 1.4, metalness: 1, roughness: 0.74, dithering: true });
+      onWall(new THREE.CircleGeometry(0.168, 72), faceSteel, y, keyLift);
     });
 
     // Top edge: headphone jack, noise mic, and the sleep/wake button.
@@ -666,7 +894,7 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     const topMic = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.016, 24), matteBlack);
     topMic.position.set(-0.94, PHONE_HEIGHT / 2 + 0.002, 0);
     phone.add(topMic);
-    const power = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.11, 0.21, 6, 0.052), steelButton);
+    const power = new THREE.Mesh(new RoundedBoxGeometry(0.54, 0.11, 0.21, 6, 0.052), keySteel);
     power.position.set(1.1, PHONE_HEIGHT / 2 + 0.032, 0.01);
     phone.add(power);
 
@@ -675,7 +903,7 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     dock.position.set(0, -(PHONE_HEIGHT / 2 - 0.01), 0);
     phone.add(dock);
     [-0.75, 0.75].forEach((x) => {
-      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.014, 20), steelButton);
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.014, 20), keySteel);
       screw.position.set(x, -(PHONE_HEIGHT / 2 + 0.003), 0);
       phone.add(screw);
     });
@@ -763,10 +991,6 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
     let frame = 0;
     let revealFrame = 0;
     let homeButtonFrame = 0;
-    let homeButtonDepth = 0;
-    let homeButtonTarget = 0;
-    let homeButtonStartedAt = 0;
-    let homeButtonStartedFrom = 0;
     let startedAt = 0;
     let introStarted = false;
     const render = (now: number) => {
@@ -796,32 +1020,19 @@ export function Phone3DIntro({ productRef }: { productRef: RefObject<HTMLDivElem
       }
     };
 
-    const renderHomeButton = (now: number) => {
-      const pressing = homeButtonTarget > homeButtonStartedFrom;
-      const duration = pressing ? 64 : 108;
-      const progress = Math.min(1, (now - homeButtonStartedAt) / duration);
-      const eased = pressing
-        ? 1 - Math.pow(1 - progress, 3)
-        : 1 - Math.pow(1 - progress, 4);
-      homeButtonDepth = THREE.MathUtils.lerp(homeButtonStartedFrom, homeButtonTarget, eased);
-      // Move only along the phone's depth axis. Scaling this group used to
-      // pull its off-centre children toward the group origin, which read as
-      // the button jumping upward instead of travelling into the handset.
-      homeButtonGroup.position.z = -0.0065 * homeButtonDepth;
-      homeButtonGroup.scale.set(1, 1, 1);
-      // The material deliberately stays constant. The only visual response is
-      // the physical depth travel, preventing any focus or release flash.
-      renderer.render(scene, camera);
-      if (progress < 1) homeButtonFrame = window.requestAnimationFrame(renderHomeButton);
-    };
-
+    // The key travels well under a pixel, so in-between frames cannot be seen.
+    // Easing it used to redraw the whole handset a dozen times per press, in
+    // the very frames where the screen starts its own Home animation.
     const onHomeButton = (event: Event) => {
       const pressed = Boolean((event as CustomEvent<{ pressed?: boolean }>).detail?.pressed);
+      const homeButtonDepth = pressed ? 1 : 0;
       window.cancelAnimationFrame(homeButtonFrame);
-      homeButtonStartedFrom = homeButtonDepth;
-      homeButtonTarget = pressed ? 1 : 0;
-      homeButtonStartedAt = performance.now();
-      homeButtonFrame = window.requestAnimationFrame(renderHomeButton);
+      homeButtonFrame = window.requestAnimationFrame(() => {
+        // Move only along the phone's depth axis: scaling the group pulled its
+        // off-centre parts toward the origin and read as the key jumping up.
+        homeButtonGroup.position.z = -0.0065 * homeButtonDepth;
+        renderer.render(scene, camera);
+      });
     };
     window.addEventListener("tian:home-button", onHomeButton);
     startIntro = () => {
