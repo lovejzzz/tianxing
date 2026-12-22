@@ -374,6 +374,8 @@
 .media-frame .yt-facade { display: block; width: 100%; aspect-ratio: 16 / 9; border: 0; background: #000; object-fit: cover; }
 .media-item figcaption { max-width: 64ch; margin: 16px 0 0; color: var(--on-ink-2); font-size: 14px; line-height: 1.55; }
 .portrait-gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; }
+/* Ten screens sit as two rows of five rather than leaving two alone. */
+@media (min-width: 961px) { .portrait-gallery:has(> .media-item:nth-child(10):last-child) { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .portrait-gallery .media-item { width: 100%; }
 .portrait-gallery .media-frame { padding: 8px; border-radius: 26px; background: #050608; }
 .portrait-gallery .media-chrome { display: none; }

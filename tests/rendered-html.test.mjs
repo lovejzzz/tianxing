@@ -83,29 +83,32 @@ test("renders a project detail route", async () => {
   assert.doesNotMatch(html, /VIEW PROJECT/);
   assert.doesNotMatch(html, /app-icon-large/);
   assert.match(html, /class="project-hero-visual project-hero-contain"/);
-  assert.match(html, /surge-fire\.webp/);
-  assert.match(html, /property="og:image" content="https:\/\/tian\.fun\/media\/surge\/surge-fire\.png"/);
+  assert.match(html, /surge-groove-day\.webp/);
+  assert.match(html, /property="og:image" content="https:\/\/tian\.fun\/media\/surge\/surge-groove-day\.png"/);
   assert.doesNotMatch(html, /main-hi\.(png|webp)/, "the 1.0 screenshots are retired");
-  assert.match(html, /class="release-chip" href="#versions-surge-method"[\s\S]{0,120}1\.4/);
-  assert.match(html, /A wave, or a climb/);
+  assert.match(html, /class="release-chip" href="#versions-surge-method"[\s\S]{0,120}1\.5/);
+  assert.match(html, /A wave, a climb, a groove/);
   assert.match(html, /FEATURED FILM[\s\S]{0,300}The wave, in motion[\s\S]{0,200}Introducing Surge Method · 0:33/);
   assert.match(html, /youtube-nocookie\.com\/embed\/5CNQjKtFJy0/);
   assert.match(html, /surge-film-poster\.webp/);
   assert.match(html, /surge-holds-setup\.png/);
+  assert.match(html, /surge-groove-setup\.png/);
+  assert.match(html, /surge-fire\.png/, "the former hero stays in the gallery");
+  assert.doesNotMatch(html, /two ways to train|two methods|1\.5\.1/i);
   assert.match(html, /Behind the work/);
   assert.match(html, /Designed, built, and shipped solo/);
-  assert.match(html, /On the App Store, at version 1\.4/);
+  assert.match(html, /On the App Store, at version 1\.5/);
 });
 
-test("renders Surge's version history from 1.0 to 1.4, oldest first", async () => {
+test("renders Surge's version history from 1.0 to 1.5, oldest first", async () => {
   const response = await render("/projects/surge-method");
   const html = await response.text();
   assert.match(html, /id="versions-surge-method"/);
-  assert.match(html, /From a wave to a climb/);
+  assert.match(html, /From a wave to a whole day/);
   const versions = [...html.matchAll(/<h3><span>v<\/span>(1\.\d)<\/h3>/g)].map((match) => match[1]);
-  assert.deepEqual(versions, ["1.0", "1.1", "1.2", "1.3", "1.4"]);
+  assert.deepEqual(versions, ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"]);
   assert.equal((html.match(/aria-current="step"/g) ?? []).length, 1, "only the shipping version is current");
-  assert.match(html, /aria-current="step"[\s\S]{0,400}1\.4/);
+  assert.match(html, /aria-current="step"[\s\S]{0,400}1\.5/);
   assert.ok(html.indexOf("What it does") < html.indexOf("VERSION HISTORY"), "the timeline follows the features");
   assert.ok(html.indexOf("VERSION HISTORY") < html.indexOf("CASE STUDY"), "the timeline leads into the case study");
 });
