@@ -3,6 +3,7 @@ import "./globals.css";
 import "./home.css";
 import "./project.css";
 import "./about.css";
+import "./egg-timer.css";
 
 const phoneIntroBootstrap = `
 try {

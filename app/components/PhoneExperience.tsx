@@ -4,12 +4,14 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, FocusEvent as ReactFocusEvent, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { shownProjects as projects } from "../projects";
 import { portfolioPhotos } from "../photoManifest";
+import { useEggTimer } from "../eggTimer";
 import { playSound, toggleRinger, useRinger, warmUpSound } from "../sound";
 import { whenPhoneIdle } from "../phoneSettled";
 import { AppIcon } from "./AppIcon";
+import { EggTimer } from "./EggTimer";
 import { Phone3DIntro } from "./Phone3DIntro";
 import { WeatherCinemaVideo } from "./WeatherCinemaVideo";
 import { WEATHER_CINEMA_CITIES } from "../data/weatherCinema";
@@ -85,94 +87,6 @@ const WEATHER_LOCATION_KEY = "tian-iphone-weather-location";
 const WEATHER_UNIT_KEY = "tian-iphone-weather-unit";
 const WEATHER_CACHE_KEY = "tian-iphone-weather-cache-v2";
 const NOTES_STORAGE_KEY = "tian-iphone-notes-v2";
-const DRAGON_COLLECTION_KEY = "tian-iphone-dragon-codex-v1";
-const DRAGON_KINDS = [
-  { id: "moss", name: "Mossling", rarity: "COMMON", number: "001", element: "GROVE", heart: 84, spark: 61, lore: "Sleeps beneath old roots and wakes when rain touches stone." },
-  { id: "ember", name: "Emberkin", rarity: "COMMON", number: "002", element: "FLAME", heart: 72, spark: 89, lore: "Its first sneeze can toast exactly one perfect marshmallow." },
-  { id: "moon", name: "Moonwhisk", rarity: "RARE", number: "003", element: "DREAM", heart: 91, spark: 76, lore: "Collects unfinished dreams and returns them before sunrise." },
-  { id: "storm", name: "Stormtail", rarity: "RARE", number: "004", element: "SKY", heart: 68, spark: 96, lore: "A tiny thunderstorm follows wherever its tail points." },
-  { id: "crystal", name: "Starshard", rarity: "MYTHIC", number: "005", element: "STAR", heart: 99, spark: 99, lore: "Born once in a hundred rituals from a piece of fallen night." },
-] as const;
-const DRAGON_TRAITS = [
-  { id: "brave", label: "BRAVE", heart: 5, spark: 2, greeting: "READY!", lore: "Runs toward thunder, then looks back to make sure you followed." },
-  { id: "curious", label: "CURIOUS", heart: 2, spark: 5, greeting: "WHAT'S THAT?", lore: "Inspects every pebble twice and every mystery three times." },
-  { id: "dreamy", label: "DREAMY", heart: 4, spark: 3, greeting: "I DREAMED OF YOU", lore: "Keeps a pocket of starlight for the quiet part of the day." },
-  { id: "mischief", label: "MISCHIEF", heart: 1, spark: 7, greeting: "CATCH ME!", lore: "Can hide one sock, two keys, and itself before breakfast." },
-  { id: "gentle", label: "GENTLE", heart: 7, spark: 1, greeting: "HI, FRIEND", lore: "Its warm little forehead makes difficult thoughts feel smaller." },
-] as const;
-const DRAGON_PATTERNS = ["stripe", "speckle", "crest", "glow"] as const;
-type DragonKindId = (typeof DRAGON_KINDS)[number]["id"];
-type DragonKind = (typeof DRAGON_KINDS)[number];
-type DragonTraitId = (typeof DRAGON_TRAITS)[number]["id"];
-type DragonPatternId = (typeof DRAGON_PATTERNS)[number];
-type DragonCard = { id: string; kind: DragonKindId; hatchedAt: string; minutes: number; bond: number; trait: DragonTraitId; pattern: DragonPatternId; seed: number };
-type DragonReaction = "happy" | "fire" | "spin" | "sleep" | null;
-type DragonRarityOdds = { common: number; rare: number; mythic: number; charge: number; ritual: string };
-
-function dragonRarityOdds(seconds: number): DragonRarityOdds {
-  const charge = Math.max(0, Math.min(1, seconds / 3600));
-  const mythic = .01 + .24 * Math.pow(charge, 1.7);
-  const rare = .11 + .44 * Math.pow(charge, 1.05);
-  const common = Math.max(0, 1 - rare - mythic);
-  const ritual = charge >= .82 ? "CELESTIAL" : charge >= .58 ? "ANCIENT" : charge >= .32 ? "RESONANT" : charge >= .15 ? "AWAKENED" : "EMBER";
-  return { common, rare, mythic, charge, ritual };
-}
-
-function chooseDragonKind(seconds: number, previous: DragonKindId): number {
-  const odds = dragonRarityOdds(seconds);
-  const roll = Math.random();
-  const rarity = roll < odds.common ? "COMMON" : roll < odds.common + odds.rare ? "RARE" : "MYTHIC";
-  const candidates = DRAGON_KINDS
-    .map((kind, index) => ({ kind, index }))
-    .filter(({ kind }) => kind.rarity === rarity);
-  const freshCandidates = candidates.filter(({ kind }) => kind.id !== previous);
-  const pool = freshCandidates.length > 0 ? freshCandidates : candidates;
-  return pool[Math.floor(Math.random() * pool.length)].index;
-}
-
-function dragonHash(value: string) {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) hash = Math.imul(hash ^ value.charCodeAt(index), 16777619);
-  return Math.abs(hash >>> 0);
-}
-
-function hydrateDragonCard(value: unknown): DragonCard | null {
-  if (!value || typeof value !== "object") return null;
-  const raw = value as Partial<DragonCard>;
-  if (typeof raw.id !== "string" || !DRAGON_KINDS.some((kind) => kind.id === raw.kind)) return null;
-  const seed = typeof raw.seed === "number" ? raw.seed : dragonHash(raw.id);
-  const trait = DRAGON_TRAITS.some((item) => item.id === raw.trait) ? raw.trait as DragonTraitId : DRAGON_TRAITS[seed % DRAGON_TRAITS.length].id;
-  const pattern = DRAGON_PATTERNS.includes(raw.pattern as DragonPatternId) ? raw.pattern as DragonPatternId : DRAGON_PATTERNS[Math.floor(seed / 7) % DRAGON_PATTERNS.length];
-  return {
-    id: raw.id,
-    kind: raw.kind as DragonKindId,
-    hatchedAt: typeof raw.hatchedAt === "string" ? raw.hatchedAt : new Date().toISOString(),
-    minutes: typeof raw.minutes === "number" ? raw.minutes : 5,
-    bond: typeof raw.bond === "number" ? Math.max(1, Math.min(99, raw.bond)) : 1,
-    trait,
-    pattern,
-    seed,
-  };
-}
-
-function createDragonCard(kind: DragonKindId, minutes: number): DragonCard {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const seed = dragonHash(`${id}-${kind}-${minutes}`);
-  return {
-    id,
-    kind,
-    hatchedAt: new Date().toISOString(),
-    minutes,
-    bond: 1,
-    trait: DRAGON_TRAITS[seed % DRAGON_TRAITS.length].id,
-    pattern: DRAGON_PATTERNS[Math.floor(seed / 7) % DRAGON_PATTERNS.length],
-    seed,
-  };
-}
-
-function dragonTrait(card: DragonCard) {
-  return DRAGON_TRAITS.find((trait) => trait.id === card.trait) ?? DRAGON_TRAITS[0];
-}
 type Origin = {
   x: number;
   y: number;
@@ -698,8 +612,14 @@ function SystemAppIcon({ id, calendarDay, calendarWeekday }: {
   return (
     <span className={`system-app-icon sys-authentic sys-${id}`}>
       <img src={`${base}/media/ios4/icons/optimized/${icon}.webp`} alt="" aria-hidden="true" />
+      {id === "clock" && <ClockBadge />}
     </span>
   );
+}
+
+function ClockBadge() {
+  const { phase } = useEggTimer();
+  return phase === "done" ? <b className="egg-badge" aria-label="An egg is ready">1</b> : null;
 }
 
 function NativeAppView({ app, base, time, captures, onCapture, onDeleteCapture, onGoHome }: {
@@ -737,7 +657,7 @@ function NativeAppView({ app, base, time, captures, onCapture, onDeleteCapture, 
         {app === "photos" && <PhotosApp base={base} captures={captures} onDeleteCapture={onDeleteCapture} />}
         {app === "camera" && <CameraApp captures={captures} onCapture={onCapture} onDeleteCapture={onDeleteCapture} />}
         {app === "weather" && <WeatherApp />}
-        {app === "clock" && <ClockApp time={time} />}
+        {app === "clock" && <ClockApp base={base} time={time} />}
         {app === "notes" && <NotesApp />}
         {app === "phone" && <ContactApp base={base} />}
         {app === "mail" && <MailApp />}
@@ -1672,296 +1592,13 @@ function weatherTheme(code: number, isDay: boolean) {
   return `${time} weather-clear`;
 }
 
-function DragonSprite({ reaction = null, card = false, pattern }: { reaction?: DragonReaction; card?: boolean; pattern?: DragonPatternId }) {
-  return (
-    <span className={`baby-dragon ${card ? "card-dragon" : ""} ${pattern ? `dragon-pattern-${pattern}` : ""} ${reaction ? `dragon-reaction-${reaction}` : ""}`} aria-hidden="true">
-      <i className="dragon-tail" /><i className="dragon-wing wing-left" /><i className="dragon-wing wing-right" />
-      <i className="dragon-body" />
-      <i className="dragon-head"><b className="dragon-horn horn-left" /><b className="dragon-horn horn-right" /><b className="dragon-eye eye-left" /><b className="dragon-eye eye-right" /><b className="dragon-snout" /></i>
-      <i className="dragon-spark spark-one" /><i className="dragon-spark spark-two" /><i className="dragon-spark spark-three" />
-      {reaction && <b className="dragon-reaction-mark">{reaction === "happy" ? "♥" : reaction === "fire" ? "✦" : reaction === "spin" ? "!" : "z"}</b>}
-    </span>
-  );
-}
-
-function ClockApp({ time }: { time: string }) {
-  const [tab, setTab] = useState<"clock" | "timer">("clock");
-  const [seconds, setSeconds] = useState(5 * 60);
-  const [lastSetSeconds, setLastSetSeconds] = useState(5 * 60);
-  const [running, setRunning] = useState(false);
-  const [draggingHand, setDraggingHand] = useState(false);
-  const [finished, setFinished] = useState(false);
-  const [dragonKind, setDragonKind] = useState(0);
-  const [dragonView, setDragonView] = useState<"ritual" | "codex">("ritual");
-  const [dragonReaction, setDragonReaction] = useState<DragonReaction>(null);
-  const [dragonMessage, setDragonMessage] = useState("");
-  const [dragonCombo, setDragonCombo] = useState(0);
-  const [dragonCollection, setDragonCollection] = useState<DragonCard[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(DRAGON_COLLECTION_KEY) ?? "[]");
-      return Array.isArray(saved) ? saved.map(hydrateDragonCard).filter((card): card is DragonCard => card !== null) : [];
-    }
-    catch { return []; }
-  });
-  const [activeDragonId, setActiveDragonId] = useState<string | null>(null);
-  const endTimeRef = useRef<number | null>(null);
-  const lastTickRef = useRef(0);
-  const lastHapticMinute = useRef(5);
-  const dragonKindRef = useRef(0);
-  const reactionTimerRef = useRef<number | null>(null);
-  const lastDragonTapRef = useRef(0);
-  const cardGlareTimerRef = useRef<number | null>(null);
-  const codexTrackRef = useRef<HTMLDivElement>(null);
+function ClockApp({ base, time }: { base: string; time: string }) {
+  const { phase } = useEggTimer();
+  // An egg that is counting, or has just rung, is what you came back for.
+  const [tab, setTab] = useState<"clock" | "timer">(phase === "idle" ? "clock" : "timer");
   const now = new Date();
   const minute = now.getMinutes() * 6;
   const hour = (now.getHours() % 12) * 30 + now.getMinutes() / 2;
-  const activeDragon = dragonCollection.find((card) => card.id === activeDragonId) ?? dragonCollection[0] ?? null;
-  const activeTrait = activeDragon ? dragonTrait(activeDragon) : null;
-  const activeKind = activeDragon ? DRAGON_KINDS.find((kind) => kind.id === activeDragon.kind) ?? DRAGON_KINDS[dragonKind] : DRAGON_KINDS[dragonKind];
-  const undiscoveredKinds = DRAGON_KINDS.filter((kind) => !dragonCollection.some((card) => card.kind === kind.id));
-  const codexEntries: Array<{ card: DragonCard | null; kind: DragonKind }> = [
-    ...dragonCollection.map((card) => ({ card, kind: DRAGON_KINDS.find((kind) => kind.id === card.kind) ?? DRAGON_KINDS[0] })),
-    ...undiscoveredKinds.map((kind) => ({ card: null, kind })),
-  ];
-  const rarityOdds = dragonRarityOdds(lastSetSeconds);
-  const rarePercent = Math.round(rarityOdds.rare * 100);
-  const mythicPercent = Math.round(rarityOdds.mythic * 100);
-  const rarityPercent = {
-    common: 100 - rarePercent - mythicPercent,
-    rare: rarePercent,
-    mythic: mythicPercent,
-  };
-
-  const ringTimer = useCallback(() => {
-    playSound("chime");
-    navigator.vibrate?.([120, 70, 120, 70, 180]);
-  }, []);
-
-  useEffect(() => {
-    window.localStorage.setItem(DRAGON_COLLECTION_KEY, JSON.stringify(dragonCollection));
-  }, [dragonCollection]);
-
-  useEffect(() => () => {
-    if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
-    if (cardGlareTimerRef.current !== null) window.clearTimeout(cardGlareTimerRef.current);
-  }, []);
-
-  useEffect(() => {
-    if (!running) return;
-    const update = () => {
-      if (endTimeRef.current === null) return;
-      const remaining = Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000));
-      setSeconds((value) => value === remaining ? value : remaining);
-      // The last five seconds count themselves down, the way a mechanical
-      // kitchen timer gets louder as it runs out.
-      if (remaining > 0 && remaining <= 5 && remaining !== lastTickRef.current) {
-        lastTickRef.current = remaining;
-        playSound("tick");
-      }
-      if (remaining === 0) {
-        endTimeRef.current = null;
-        setRunning(false);
-        const next = chooseDragonKind(lastSetSeconds, DRAGON_KINDS[dragonKindRef.current].id);
-        dragonKindRef.current = next;
-        setDragonKind(next);
-        setDragonReaction(null);
-        setDragonCombo(0);
-        const hatchling = createDragonCard(DRAGON_KINDS[next].id, Math.max(.5, lastSetSeconds / 60));
-        setActiveDragonId(hatchling.id);
-        setDragonMessage(dragonTrait(hatchling).greeting);
-        setDragonCollection((cards) => [hatchling, ...cards].slice(0, 60));
-        setFinished(true);
-        ringTimer();
-        playSound("sparkle");
-      }
-    };
-    update();
-    const timer = window.setInterval(update, 125);
-    return () => window.clearInterval(timer);
-  }, [lastSetSeconds, ringTimer, running]);
-
-  const timerText = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const handAngle = seconds / 10;
-  const timerState = finished ? "TIME" : running ? "RUNNING" : seconds < lastSetSeconds ? "PAUSED" : "READY";
-  const timerProgress = Math.max(0, Math.min(1, 1 - seconds / Math.max(1, lastSetSeconds)));
-  const eggStage = finished ? 4 : timerProgress > .82 ? 3 : timerProgress > .5 ? 2 : timerProgress > .18 ? 1 : 0;
-  const applyTimerSeconds = (nextSeconds: number, haptic = false) => {
-    const next = Math.max(30, Math.min(3600, Math.round(nextSeconds / 30) * 30));
-    setSeconds(next);
-    setLastSetSeconds(next);
-    setFinished(false);
-    if (haptic) {
-      const nextMinute = Math.ceil(next / 60);
-      // One detent per minute, so dragging the pin feels like a notched dial.
-      if (nextMinute !== lastHapticMinute.current) {
-        navigator.vibrate?.(5);
-        playSound("tick");
-      }
-      lastHapticMinute.current = nextMinute;
-    }
-  };
-  const setTimerFromPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (running) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const dx = event.clientX - (bounds.left + bounds.width / 2);
-    const dy = event.clientY - (bounds.top + bounds.height / 2);
-    let angle = Math.atan2(dx, -dy) * 180 / Math.PI;
-    if (angle <= 0) angle += 360;
-    applyTimerSeconds(angle * 10, true);
-  };
-  const toggleTimer = () => {
-    playSound(running ? "tock" : "charge");
-    navigator.vibrate?.(8);
-    setFinished(false);
-    lastTickRef.current = 0;
-    if (running) {
-      if (endTimeRef.current !== null) setSeconds(Math.max(0, Math.ceil((endTimeRef.current - Date.now()) / 1000)));
-      endTimeRef.current = null;
-      setRunning(false);
-      return;
-    }
-    const duration = seconds > 0 ? seconds : lastSetSeconds;
-    if (seconds === 0) setSeconds(duration);
-    endTimeRef.current = Date.now() + duration * 1000;
-    setRunning(true);
-  };
-  const resetTimer = () => {
-    endTimeRef.current = null;
-    setRunning(false);
-    setFinished(false);
-    setSeconds(lastSetSeconds);
-    lastTickRef.current = 0;
-    playSound("tock");
-    navigator.vibrate?.(10);
-  };
-  const interactDragon = (event: ReactMouseEvent<HTMLButtonElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const x = event.clientX ? (event.clientX - bounds.left) / bounds.width : .5;
-    const y = event.clientY ? (event.clientY - bounds.top) / bounds.height : .35;
-    const now = Date.now();
-    const nextCombo = now - lastDragonTapRef.current < 1100 ? Math.min(5, dragonCombo + 1) : 1;
-    lastDragonTapRef.current = now;
-
-    let next: Exclude<DragonReaction, null> = "happy";
-    let message = "PURRR!";
-    if (y < .46) {
-      next = "happy";
-      message = nextCombo > 2 ? "BEST FRIEND!" : "PURRR!";
-    } else if (x > .58) {
-      next = "fire";
-      message = nextCombo > 2 ? "BIG SPARK!" : "ACHOO!";
-    } else if (x < .42) {
-      next = "spin";
-      message = nextCombo > 2 ? "AGAIN!" : "WHEEE!";
-    } else {
-      next = nextCombo >= 4 ? "spin" : "happy";
-      message = nextCombo >= 4 ? "ZOOM!" : "HEHE!";
-    }
-
-    const bondGain = nextCombo === 3 ? 1 : nextCombo === 5 ? 2 : 0;
-    if (bondGain > 0) message = `${message}  BOND +${bondGain}`;
-
-    if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
-    setDragonReaction(next);
-    setDragonMessage(message);
-    setDragonCombo(nextCombo);
-    if (bondGain > 0 && activeDragon) {
-      setDragonCollection((cards) => cards.map((card) => card.id === activeDragon.id ? { ...card, bond: Math.min(99, card.bond + bondGain) } : card));
-    }
-    playSound(next === "fire" ? "spark" : next === "spin" ? "zoom" : "purr");
-    navigator.vibrate?.(next === "fire" ? [20, 20, 35] : 12);
-    reactionTimerRef.current = window.setTimeout(() => {
-      setDragonReaction(null);
-      setDragonMessage("");
-      setDragonCombo(0);
-    }, 1450);
-  };
-  const watchDragon = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (!finished || event.pointerType === "touch") return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const x = Math.max(-1, Math.min(1, ((event.clientX - bounds.left) / bounds.width - .5) * 2));
-    const y = Math.max(-1, Math.min(1, ((event.clientY - bounds.top) / bounds.height - .42) * 2));
-    event.currentTarget.style.setProperty("--dragon-look-x", `${(x * 2.2).toFixed(1)}px`);
-    event.currentTarget.style.setProperty("--dragon-look-y", `${(y * 1.7).toFixed(1)}px`);
-  };
-  const restDragonGaze = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    event.currentTarget.style.setProperty("--dragon-look-x", "0px");
-    event.currentTarget.style.setProperty("--dragon-look-y", "0px");
-  };
-  const openDragonCodex = () => {
-    playSound("swipe");
-    setDragonView("codex");
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-      const track = codexTrackRef.current;
-      const card = activeDragonId
-        ? track?.querySelector<HTMLElement>(`[data-dragon-id="${activeDragonId}"]`)
-        : track?.querySelector<HTMLElement>("[data-dragon-id]");
-      if (!track || !card) return;
-      track.scrollTo({ left: card.offsetLeft - (track.clientWidth - card.clientWidth) / 2, behavior: "smooth" });
-    }));
-  };
-  const visitDragon = (card: DragonCard) => {
-    const kindIndex = DRAGON_KINDS.findIndex((kind) => kind.id === card.kind);
-    setActiveDragonId(card.id);
-    setDragonKind(Math.max(0, kindIndex));
-    dragonKindRef.current = Math.max(0, kindIndex);
-    setSeconds(0);
-    setFinished(true);
-    setDragonReaction("happy");
-    setDragonMessage(dragonTrait(card).greeting);
-    setDragonCombo(0);
-    setDragonView("ritual");
-    playSound("pop");
-    navigator.vibrate?.(12);
-    if (reactionTimerRef.current !== null) window.clearTimeout(reactionTimerRef.current);
-    reactionTimerRef.current = window.setTimeout(() => {
-      setDragonReaction(null);
-      setDragonMessage("");
-    }, 1500);
-  };
-  const moveDragonCard = (event: ReactPointerEvent<HTMLElement>) => {
-    if (event.pointerType === "touch") return;
-    const card = event.currentTarget;
-    const bounds = card.getBoundingClientRect();
-    const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
-    const y = Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height));
-    const tiltX = (0.5 - y) * 9;
-    const tiltY = (x - 0.5) * 11;
-    const lightAngle = Math.atan2(y - 0.5, x - 0.5) * 180 / Math.PI + 90;
-
-    card.style.setProperty("--card-rx", `${tiltX.toFixed(2)}deg`);
-    card.style.setProperty("--card-ry", `${tiltY.toFixed(2)}deg`);
-    card.style.setProperty("--card-light-x", `${(x * 100).toFixed(1)}%`);
-    card.style.setProperty("--card-light-y", `${(y * 100).toFixed(1)}%`);
-    card.style.setProperty("--card-light-angle", `${lightAngle.toFixed(1)}deg`);
-    card.style.setProperty("--card-glare", "1");
-
-    if (cardGlareTimerRef.current !== null) window.clearTimeout(cardGlareTimerRef.current);
-    cardGlareTimerRef.current = window.setTimeout(() => {
-      card.style.setProperty("--card-glare", "0");
-      cardGlareTimerRef.current = null;
-    }, 150);
-  };
-  const restDragonCard = (event: ReactPointerEvent<HTMLElement> | ReactFocusEvent<HTMLElement>) => {
-    if (cardGlareTimerRef.current !== null) {
-      window.clearTimeout(cardGlareTimerRef.current);
-      cardGlareTimerRef.current = null;
-    }
-    const card = event.currentTarget;
-    card.style.setProperty("--card-rx", "0deg");
-    card.style.setProperty("--card-ry", "0deg");
-    card.style.setProperty("--card-light-x", "50%");
-    card.style.setProperty("--card-light-y", "42%");
-    card.style.setProperty("--card-glare", "0");
-  };
-  const adjustTimerFromKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (running) return;
-    const changes: Record<string, number> = { ArrowUp: 30, ArrowRight: 30, ArrowDown: -30, ArrowLeft: -30, PageUp: 300, PageDown: -300 };
-    if (event.key === "Home") { event.preventDefault(); applyTimerSeconds(30, true); return; }
-    if (event.key === "End") { event.preventDefault(); applyTimerSeconds(3600, true); return; }
-    if (changes[event.key]) { event.preventDefault(); applyTimerSeconds(seconds + changes[event.key], true); }
-  };
   return (
     <div className="clock-app">
       {tab === "clock" ? (
@@ -1969,101 +1606,7 @@ function ClockApp({ time }: { time: string }) {
           <div className="analog-clock"><i style={{ transform: `rotate(${minute}deg)` }} /><b style={{ transform: `rotate(${hour}deg)` }} /><em /></div>
           <strong>{time}</strong><span>New York</span>
         </div>
-      ) : (
-        <div
-          className={`timer-panel timer-mechanical dragon-timer timer-${timerState.toLowerCase()} egg-stage-${eggStage} dragon-variant-${activeKind.id} ${finished && activeDragon ? `dragon-pattern-${activeDragon.pattern}` : ""} ${dragonView === "codex" ? "codex-open" : ""}`}
-          style={{ "--egg-progress": timerProgress, "--ritual-charge": rarityOdds.charge, "--dial-angle": `${handAngle}deg`, "--dragon-hue": `${activeDragon ? (activeDragon.seed % 19) - 9 : 0}deg` } as CSSProperties}
-        >
-          {dragonView === "codex" ? (
-            <section className="dragon-codex" aria-label="Dragon card collection">
-              <header><button onClick={() => { playSound("close"); setDragonView("ritual"); }}>‹ EGG</button><div><strong>DRAGON CODEX</strong><span>{dragonCollection.length} HATCHED</span></div><i>✦</i></header>
-              <div ref={codexTrackRef} className="dragon-card-track">
-                {codexEntries.map(({ card, kind }) => {
-                  const locked = card === null;
-                  const trait = card ? dragonTrait(card) : null;
-                  const hue = card ? (card.seed % 19) - 9 : 0;
-                  const heart = card ? Math.min(99, kind.heart + trait!.heart + Math.floor(card.bond / 10)) : kind.heart;
-                  const spark = card ? Math.min(99, kind.spark + trait!.spark + Math.floor(card.minutes / 10)) : kind.spark;
-                  return (
-                    <article
-                      data-dragon-kind={kind.id}
-                      data-dragon-id={card?.id}
-                      key={card?.id ?? `locked-${kind.id}`}
-                      className={`dragon-card dragon-variant-${kind.id} ${card ? `dragon-pattern-${card.pattern}` : ""} rarity-${kind.rarity.toLowerCase()} ${locked ? "is-undiscovered" : ""} ${card?.id === activeDragon?.id ? "is-active-dragon" : ""}`}
-                      style={{ "--dragon-hue": `${hue}deg` } as CSSProperties}
-                      onPointerMove={moveDragonCard}
-                      onPointerLeave={restDragonCard}
-                      onBlur={restDragonCard}
-                      onClick={() => card && visitDragon(card)}
-                      onKeyDown={(event) => {
-                        if (!card || (event.key !== "Enter" && event.key !== " ")) return;
-                        event.preventDefault();
-                        visitDragon(card);
-                      }}
-                      tabIndex={0}
-                      role={card ? "button" : undefined}
-                      aria-label={`${locked ? "Undiscovered" : `Visit ${kind.name}, ${trait!.label.toLowerCase()} personality,`} ${kind.rarity} ${kind.element.toLowerCase()} dragon card`}
-                    >
-                      <div className="dragon-card-foil" /><div className="dragon-card-grain" />
-                      <header><span>{kind.element} · {trait?.label ?? "UNKNOWN"}</span><b>№ {card ? String(card.seed % 1000).padStart(3, "0") : kind.number}</b></header>
-                      <div className="dragon-card-art"><i className="card-moon" /><DragonSprite card pattern={card?.pattern} /><b>{locked ? "?" : `${Math.round(card.minutes)}m`}</b></div>
-                      <div className="dragon-card-name"><strong>{locked ? "UNDISCOVERED" : kind.name}</strong><span>{kind.rarity}</span></div>
-                      <div className="dragon-card-stats"><span>HEART <b>{heart}</b></span><i /><span>SPARK <b>{spark}</b></span></div>
-                      <p>{trait?.lore ?? kind.lore}</p>
-                      <footer><span>{card ? `HATCHED ${new Date(card.hatchedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }).toUpperCase()}` : "COMPLETE A TIMER TO MEET"}</span><b>{card ? `BOND ${card.bond}` : "LOCKED"}</b></footer>
-                    </article>
-                  );
-                })}
-              </div>
-              <p>Swipe the cards · tap a hatchling to visit · focus time shapes its spark</p>
-            </section>
-          ) : (
-            <>
-              <div className="dragon-chamber" aria-label={`Dragon egg timer, ${timerText} remaining`}>
-                <button className="dragon-codex-button" onClick={openDragonCodex} aria-label="Open dragon card collection"><i>▤</i><b>{dragonCollection.length}</b></button>
-                <div className="dragon-sky" aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /><i /></div>
-                <button
-                  className={`dragon-egg-button ${running ? "is-incubating" : ""} ${finished ? "is-hatched" : ""}`}
-                  onClick={(event) => finished ? interactDragon(event) : toggleTimer()}
-                  onPointerMove={watchDragon}
-                  onPointerLeave={restDragonGaze}
-                  aria-label={finished ? `Play with ${activeKind.name}` : running ? "Pause dragon egg timer" : "Start dragon egg timer"}
-                >
-                  <span className="egg-creature">
-                    <span className="egg-aura" /><span className="egg-shadow" />
-                    <span className="dragon-egg"><i className="egg-facet egg-facet-one" /><i className="egg-facet egg-facet-two" /><i className="egg-facet egg-facet-three" /><i className="egg-rune">◇</i><i className="egg-crack crack-one" /><i className="egg-crack crack-two" /><i className="egg-crack crack-three" /></span>
-                    <span className="egg-shell egg-shell-left" /><span className="egg-shell egg-shell-right" />
-                    <DragonSprite reaction={dragonReaction} pattern={activeDragon?.pattern} />
-                    {finished && dragonMessage && <span className="dragon-dialogue" aria-hidden="true">{dragonMessage}</span>}
-                  </span>
-                </button>
-                {finished && (
-                  <div className="dragon-bond-chip" aria-hidden="true">
-                    <span>BOND</span><i><b style={{ width: `${activeDragon?.bond ?? 1}%` }} /></i><strong>{activeDragon?.bond ?? 1}</strong>
-                    {dragonCombo > 1 && <em>×{dragonCombo}</em>}
-                  </div>
-                )}
-                {!finished && (
-                  <div className="dragon-rarity-forecast" aria-label={`Ritual power ${rarityOdds.ritual}. Common chance ${rarityPercent.common} percent, rare chance ${rarityPercent.rare} percent, mythic chance ${rarityPercent.mythic} percent.`}>
-                    <span>RITUAL POWER</span><strong>{rarityOdds.ritual}</strong>
-                    <i aria-hidden="true"><b className="chance-common" style={{ width: `${rarityPercent.common}%` }} /><b className="chance-rare" style={{ width: `${rarityPercent.rare}%` }} /><b className="chance-mythic" style={{ width: `${rarityPercent.mythic}%` }} /></i>
-                    <small aria-hidden="true"><b>C {rarityPercent.common}</b><b>R {rarityPercent.rare}</b><b>M {rarityPercent.mythic}</b></small>
-                  </div>
-                )}
-                <div className="dragon-time-readout" aria-hidden="true"><span>{timerText}</span><b>{finished ? `${activeKind.name} · ${activeTrait?.label ?? activeKind.rarity}` : running ? "INCUBATING" : timerState}</b></div>
-              </div>
-              <div className="stone-dial-wrap">
-                <div className={`stone-dial ${draggingHand ? "is-dragging" : ""}`} onPointerDown={(event) => { if (running) return; setDraggingHand(true); event.currentTarget.setPointerCapture(event.pointerId); setTimerFromPointer(event); }} onPointerMove={(event) => { if (draggingHand) setTimerFromPointer(event); }} onPointerUp={() => setDraggingHand(false)} onPointerCancel={() => setDraggingHand(false)} onLostPointerCapture={() => setDraggingHand(false)} onKeyDown={adjustTimerFromKeyboard} role="slider" tabIndex={0} aria-label="Ancient stone timer dial" aria-valuemin={.5} aria-valuemax={60} aria-valuenow={Math.round(seconds / 30) / 2} aria-valuetext={timerText}>
-                  <i className="stone-ring ring-outer" /><i className="stone-ring ring-inner" /><i className="stone-rune rune-north">ᛉ</i><i className="stone-rune rune-east">ᚱ</i><i className="stone-rune rune-south">ᛟ</i><i className="stone-rune rune-west">ᚲ</i><span className="stone-number stone-zero">60</span><span className="stone-number stone-fifteen">15</span><span className="stone-number stone-thirty">30</span><span className="stone-number stone-fortyfive">45</span><i className="stone-dial-hand"><b /></i><span className="stone-center"><i>✦</i><b>MIN</b></span>
-                </div>
-                <button className="stone-reset" onClick={resetTimer} aria-label="Reset timer"><i>↺</i><span>RESET</span></button>
-              </div>
-              <p className="timer-instruction">{finished ? "Pet the head · tap either side · reach ×3 to earn Bond" : running ? `${rarityPercent.rare + rarityPercent.mythic}% rare-or-better · tap the egg to pause` : "Drag the amber pin · more focus awakens rarer eggs"}</p>
-            </>
-          )}
-          <p className="timer-live" role="status" aria-live="assertive">{finished ? dragonMessage ? `${activeKind.name}: ${dragonMessage}` : `${activeKind.name} has hatched` : ""}</p>
-        </div>
-      )}
+      ) : <EggTimer base={base} />}
       <nav className="clock-tabs"><button className={tab === "clock" ? "active" : ""} onClick={() => { playSound("tock"); setTab("clock"); }}><i>◷</i>World Clock</button><button className={tab === "timer" ? "active" : ""} onClick={() => { playSound("tock"); setTab("timer"); }}><i>◴</i>Timer</button></nav>
     </div>
   );

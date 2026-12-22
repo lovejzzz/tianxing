@@ -37,6 +37,9 @@ export type PhoneSound =
   | "stamp"      // a discovery pressed into the passport
   | "charge"     // a timer starting
   | "chime"      // a timer finishing
+  | "ratchet"    // the egg timer being wound, one minute at a time
+  | "knock"      // a knuckle on eggshell, from either side
+  | "lid"        // the shell popping open
   | "purr"       // dragon: petted
   | "spark"      // dragon: sneezed fire
   | "zoom"       // dragon: spun
@@ -310,6 +313,20 @@ const cues: Record<PhoneSound, () => void> = {
     bell(1319, .3, .72, .05);
     bell(988, .6, .95, .055);
   },
+  ratchet: () => {
+    hiss({ from: 3300, to: 2100, dur: .012, level: .04, q: 2.6 });
+    tone({ from: 820, to: 540, dur: .016, level: .016, shape: "triangle", attack: .001 });
+  },
+  knock: () => {
+    tone({ from: 760, to: 430, dur: .055, level: .06, shape: "triangle", attack: .001 });
+    tone({ from: 1890, to: 1500, dur: .022, level: .018, attack: .001 });
+    hiss({ from: 2300, dur: .012, level: .035, q: 1.8 });
+  },
+  lid: () => {
+    tone({ from: 240, to: 760, dur: .07, level: .06, attack: .002 });
+    hiss({ from: 900, to: 3600, dur: .12, level: .034, q: .9 });
+    bell(1175, .05, .4, .03);
+  },
   purr: () => {
     tone({ from: 660, dur: .09, level: .026 });
     tone({ from: 880, at: .1, dur: .13, level: .028 });
@@ -337,6 +354,7 @@ const cueCooldownMs: Partial<Record<PhoneSound, number>> = {
   home: 90,
   key: 24,
   tick: 120,
+  ratchet: 22,
   open: 150,
   close: 150,
   swipe: 90,
